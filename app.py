@@ -24,7 +24,7 @@ KW_DIR = Path(__file__).parent / "keywords"
 import hashlib as _hl
 KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-21 · 지방흡입 v4 (설문 제출 통계 자동 인식)"
+APP_VERSION = "2026-12-21 · 지방흡입 v5"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2035,7 +2035,8 @@ views = [("현황", render_overview if branch == ALL else render_branch),
          ("연도별 추이", render_trend),
          ("기간 비교", render_compare),
          ("검색키워드", render_keywords)]
-if not CFG.SHOW_KEYWORDS:
+# 검색키워드 데이터가 있으면 config와 상관없이 탭을 보여 줌
+if not getattr(CFG, "SHOW_KEYWORDS", True) and KM is None:
     views = [v for v in views if v[0] != "검색키워드"]
 # st.tabs는 화면 위쪽 내용이 조금만 달라져도(버튼 클릭 등) 첫 탭으로 돌아가는 문제가 있어서,
 # 고른 메뉴를 session_state에 기억하는 가로 메뉴로 바꿈. 고른 화면만 그려서 더 빠름.
