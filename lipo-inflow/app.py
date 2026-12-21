@@ -24,7 +24,7 @@ KW_DIR = Path(__file__).parent / "keywords"
 import hashlib as _hl
 KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-21 · 지방흡입 v1"
+APP_VERSION = "2026-12-21 · 지방흡입 v5"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -176,7 +176,12 @@ def load_keywords(kw_folder_sig: tuple, kw_store_sig: tuple, upload: bytes | Non
         if best is None or len(M_) > len(best[1]):
             best = (name, M_, K_, al_)
     if best is None:
-        return None, None, ""
+        # 정리 파일이 없어도, 설문 제출 통계(월별 원본)만으로 시작할 수 있게
+        if not (month_sig or raw_uploads):
+            return None, None, ""
+        best = ("설문 제출 통계로 올린 파일",
+                pd.DataFrame(columns=["ym", "branch", "survey", "inflow", "written"]),
+                pd.DataFrame(columns=["ym", "branch", "kw", "cat"]), {})
     src, M, K, alias = best
     recs = []
     for path, _u in month_sig:
@@ -186,7 +191,11 @@ def load_keywords(kw_folder_sig: tuple, kw_store_sig: tuple, upload: bytes | Non
             pass
     for raw in raw_uploads:
         recs += KW.parse_raw(raw)
-    M, K = KW.apply_raw(M, K, alias, recs)
+    M, K = KW.apply_raw(M, K, alias, recs, split=getattr(CFG, "KW_BY_PERSON", False))
+    if M.empty:
+        return None, None, ""
+    M = M.astype({"ym": int, "survey": int, "inflow": int, "written": int})
+    K = K.astype({"ym": int})
     return M, K, src
 
 
@@ -375,6 +384,15 @@ try:
     KW_ERR = ""
 except Exception as e:
     KM, KK, KW_SRC, KW_ERR = None, None, "", str(e)
+# 지점별 시트 형식(수술 검색키워드)은 설문 수가 없어서 → 그 달 신환 수를 분모로 씀
+KW_BY_PERSON = KM is not None and (getattr(CFG, "KW_BY_PERSON", False) or int(KM.survey.sum()) == 0)
+KW_DENOM, KW_DENOM_UNIT = ("신환", "명") if KW_BY_PERSON else ("설문", "건")
+if KW_BY_PERSON:
+    _pat = (heads.assign(ym=heads.year * 100 + heads.month).groupby(["ym", "branch"]).patients.sum()
+            .rename("_p").reset_index())
+    KM = KM.merge(_pat, on=["ym", "branch"], how="left")
+    KM["survey"] = KM["_p"].fillna(0).astype(int)
+    KM = KM.drop(columns="_p")
 if heads.empty:
     st.error("data 폴더에 엑셀 파일이 없습니다.")
     st.stop()
@@ -1806,7 +1824,8 @@ def render_keywords():
         if KW_ERR:
             st.error(f"검색키워드 파일을 읽지 못했어요: {KW_ERR}")
         else:
-            st.info("검색키워드 데이터가 없어요.")
+            st.info("검색키워드 데이터가 없어요. 관리자가 왼쪽 올리기 칸에 포털검색어 정리 파일이나 "
+                    "'설문 제출 통계' 엑셀을 올리면 나와요.")
         return
     kyms = sorted(KM.ym.unique().tolist())
     KOPT = kyms[::-1]  # 최근 달이 맨 위
@@ -1851,12 +1870,13 @@ def render_keywords():
     with k1, st.container(border=True, key="eqkw1"):
         kpi("검색키워드", fmt(inflow), "건", [f"{cur_lab} · {who}", delta_line(inflow, p_inflow).replace("전년 동기", cmp_name) if has_p else ""])
     with k2, st.container(border=True, key="eqkw2"):
-        kpi("설문 중 검색키워드 비율", f"{pct(inflow, survey):.1f}", "%",
-            [f"설문 {fmt(survey)}건 중", f"{cmp_name} {pct(p_inflow, p_survey):.1f}%" if has_p else ""])
+        kpi(f"{KW_DENOM} 중 검색키워드 비율", f"{pct(inflow, survey):.1f}", "%",
+            [f"{KW_DENOM} {fmt(survey)}{KW_DENOM_UNIT} 중", f"{cmp_name} {pct(p_inflow, p_survey):.1f}%" if has_p else ""])
     with k3, st.container(border=True, key="eqkw3"):
-        kpi("검색어를 적은 응답", fmt(n_kw), "건",
-            [f"유입의 {pct(n_kw, inflow):.0f}% · 체크만 {fmt(max(inflow - written, 0))}건",
-             f"사이트(네이버·구글 등) {fmt(max(written - n_kw, 0))}건"])
+        kpi("검색어를 적은 응답", fmt(written if KW_BY_PERSON else n_kw), "건",
+            [f"유입의 {pct(written if KW_BY_PERSON else n_kw, inflow):.0f}% · 체크만 {fmt(max(inflow - written, 0))}건",
+             ("검색어 여러 개 적으면 검색어마다 한 번씩 셈" if KW_BY_PERSON
+              else f"사이트(네이버·구글 등) {fmt(max(written - n_kw, 0))}건")])
     with k4, st.container(border=True, key="eqkw4"):
         if vc.empty:
             kpi("가장 많이 쓴 검색어", "-", "", ["적힌 검색어가 없어요"])
@@ -1963,7 +1983,7 @@ def render_keywords():
                 f'<span class="kpi-sub">적힌 검색어 없음</span>'
             inf, sv = int(mm_.inflow.sum()), int(mm_.survey.sum())
             body += (f'<tr><th>{lab_of(g_)}</th><td><b>{fmt(inf)}</b></td>'
-                     f'<td>{fmt(len(kk_))} <span style="color:{MUTED}">({pct(inf, sv):.1f}%)</span></td>'
+                     f'<td>{fmt(int(mm_.written.sum()) if KW_BY_PERSON else len(kk_))} <span style="color:{MUTED}">({pct(inf, sv):.1f}%)</span></td>'
                      f'<td class="l">{chips}</td></tr>')
         head = (f'<th style="width:{14 if unit == "연도별" else 10}%">{col1}</th><th style="width:11%">검색키워드</th>'
                 '<th style="width:14%">응답 수 (비율)</th><th class="l">많이 나온 검색어 (건수)</th>')
@@ -2015,7 +2035,8 @@ views = [("현황", render_overview if branch == ALL else render_branch),
          ("연도별 추이", render_trend),
          ("기간 비교", render_compare),
          ("검색키워드", render_keywords)]
-if not CFG.SHOW_KEYWORDS:
+# 검색키워드 데이터가 있으면 config와 상관없이 탭을 보여 줌
+if not getattr(CFG, "SHOW_KEYWORDS", True) and KM is None:
     views = [v for v in views if v[0] != "검색키워드"]
 # st.tabs는 화면 위쪽 내용이 조금만 달라져도(버튼 클릭 등) 첫 탭으로 돌아가는 문제가 있어서,
 # 고른 메뉴를 session_state에 기억하는 가로 메뉴로 바꿈. 고른 화면만 그려서 더 빠름.

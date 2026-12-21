@@ -35,12 +35,12 @@ REGIONS = ["강남", "신사", "영등포", "수원", "분당", "노원", "천�
            "홍대", "청주", "해운대", "부천", "성신", "서현", "인계동", "동탄", "강서", "강동", "서울", "부산", "대구",
            "인천", "대전", "광주", "부평", "송도", "청라", "마포", "잠실", "목동", "신중동", "창원", "세종", "서면", "울산", "김해", "포항"]
 BRAND = ["람스", "365", "mc", "함스", "람수"]
-PART = ["허파고리", "골반", "다리", "팔", "허벅지", "이중턱", "복부", "뱃살", "배", "종아리", "얼굴", "옆구리", "승마살", "부유방",
+PART = ["허파고리", "골반", "다리", "뒷볼록", "심부볼", "팔", "허벅지", "이중턱", "복부", "뱃살", "배", "종아리", "얼굴", "옆구리", "승마살", "부유방",
         "러브핸들", "등", "턱", "무릎", "하체", "엉덩이", "가슴", "아랫배"]
 # 연관키워드: 지방흡입·지방추출·지방주사 같은 '지방 시술' 검색어
 FAT = ["지방", "지흡", "흡입", "추출", "분해", "dca", "hpl", "fat"]
 # 시술·고민: 다이어트·체외충격파·고주파 같은 다른 시술·고민 검색어
-TREAT = ["다이어트", "체외충격파", "고주파", "여유증", "카복시", "비만", "위고비", "마운자로", "삭센다", "셀룰라이트",
+TREAT = ["다이어트", "힙", "v라인", "브이라인", "빼프팅", "재수술", "초음파", "성형", "체외충격파", "고주파", "여유증", "카복시", "비만", "위고비", "마운자로", "삭센다", "셀룰라이트",
          "살", "체형", "브이올렛", "윤곽", "보톡스", "줄기세포", "시술", "클리닉", "병원", "주사", "슈링크", "인모드",
          "리프팅", "부종", "붓기", "탄력"]
 CATEGORIES = ["브랜드(람스·365mc)", "연관키워드", "시술·고민", "부위", "지역+검색", "기타"]
@@ -57,9 +57,15 @@ def _key(k: str) -> str:
     return str(k).lower().replace(" ", "")
 
 
+# 검색어에서 아예 빼는 말
+DROP_WORDS = {"bbl", "베이저"}
+
+
 def is_site(k: str) -> bool:
-    """사이트·앱 이름만 적었거나 의미 없는 응답이면 True."""
+    """사이트·앱 이름만 적었거나 의미 없는 응답(또는 빼기로 한 말)이면 True."""
     s = _key(k)
+    if s in DROP_WORDS:
+        return True
     if str(k).strip() in NOISE or not s:
         return True
     if category(k) != "기타":
@@ -85,9 +91,76 @@ def category(k: str) -> str:
 def is_keyword_file(data: bytes) -> bool:
     try:
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
-        return "상세 목록" in wb.sheetnames and "지점별 월별 검색어" in wb.sheetnames
+        return (("상세 목록" in wb.sheetnames and "지점별 월별 검색어" in wb.sheetnames)
+                or ("묶음 기준" in wb.sheetnames and "전지점" in wb.sheetnames))
     except Exception:
         return False
+
+
+# ── 지점별 시트 형식 (수술/지방흡입 검색키워드 정리) ───────────────────────
+# 시트마다 한 지점: 줄 = 검색어, 칸 = '24.1월' 같은 월. 맨 위 두 줄은
+# '검색어 적은 인원', '체크만 하고 검색어 안 씀'. 설문 수가 없어서 survey = 0 (앱에서 신환 수로 채움).
+_SKIP_SHEETS = {"전지점", "지점별 합계", "묶음 기준"}
+
+
+def _ym_short(v) -> int | None:
+    m = re.match(r"\s*(\d{2}|20\d{2})\.(\d{1,2})월?", str(v or ""))
+    if not m:
+        return None
+    y = int(m.group(1))
+    return (y if y > 100 else 2000 + y) * 100 + int(m.group(2))
+
+
+def load_by_branch_sheets(wb) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    M, K, alias = {}, [], {}
+    if "묶음 기준" in wb.sheetnames:  # 실제로 적힌 표현 → 묶은 검색어
+        for r in _rows(wb["묶음 기준"], ("묶은 검색어",)):
+            kw = str(r.get("묶은 검색어") or "").strip()
+            raw = str(r.get("실제로 적힌 표현 (인원)") or "")
+            if not kw:
+                continue
+            alias.setdefault(_nk(kw), kw)
+            for part in re.split(r",\s*(?![^()]*\))", raw):
+                t = re.sub(r"\s*\(\d+\)\s*$", "", part).strip()
+                if t:
+                    alias[re.sub(r"\s+", " ", t)] = kw
+                    alias.setdefault(_nk(t), kw)
+    for ws in wb.worksheets:
+        if ws.title in _SKIP_SHEETS:
+            continue
+        br = _branch(ws.title)
+        if br in P.EXCLUDE_BRANCHES:
+            continue
+        head = None
+        for row in ws.iter_rows(values_only=True):
+            if head is None:
+                if row and str(row[0] or "").strip() == "검색어":
+                    head = [_ym_short(c) for c in row]
+                continue
+            name = str(row[0] or "").strip()
+            if not name:
+                continue
+            for j, cell in enumerate(row):
+                ym = head[j] if j < len(head) else None
+                if not ym:
+                    continue
+                n = _num(cell)
+                rec = M.setdefault((ym, br), {"written": 0, "check": 0})
+                if name == "검색어 적은 인원":
+                    rec["written"] += n
+                elif name.startswith("체크만"):
+                    rec["check"] += n
+                elif n:
+                    kw = TYPO.get(name, name)
+                    if is_site(kw):
+                        continue
+                    K += [(ym, br, kw, category(kw))] * n
+    Mdf = pd.DataFrame([(ym, br, 0, v["written"] + v["check"], v["written"]) for (ym, br), v in M.items()],
+                       columns=["ym", "branch", "survey", "inflow", "written"])
+    Kdf = pd.DataFrame(K, columns=["ym", "branch", "kw", "cat"])
+    if Mdf.empty:
+        raise ValueError("지점 시트에서 '검색어' 줄을 찾지 못했어요.")
+    return Mdf.sort_values(["ym", "branch"]).reset_index(drop=True), Kdf, alias
 
 
 def _ym(v) -> int | None:
@@ -151,6 +224,8 @@ def load(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     alias: 원문 → 묶음 검색어 (월별 원본 파일의 검색어를 같은 이름으로 묶을 때 씀)
     """
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+    if "묶음 기준" in wb.sheetnames and "전지점" in wb.sheetnames:
+        return load_by_branch_sheets(wb)
     M = []
     for r in _rows(wb["지점별 월별 검색어"], ("지점", "월")):
         ym = _ym(r.get("월"))
@@ -230,7 +305,13 @@ def parse_raw(data: bytes) -> list[dict]:
     return sorted(out.values(), key=lambda r: (r["ym"], r["branch"]))
 
 
-def apply_raw(M: pd.DataFrame, K: pd.DataFrame, alias: dict, recs: list[dict]):
+def split_multi(t: str) -> list[str]:
+    """'지방흡입, 람스' / '지흡/팔뚝' 처럼 여러 개 적은 검색어를 나눔."""
+    parts = [p.strip() for p in re.split(r"[,/、\n]+|\s{2,}", str(t)) if p.strip()]
+    return parts or [str(t).strip()]
+
+
+def apply_raw(M: pd.DataFrame, K: pd.DataFrame, alias: dict, recs: list[dict], split: bool = False):
     """월별 원본에서 나온 지점·월은 정리 파일 값을 지우고 이것으로 바꾼다."""
     recs = [r for r in recs if r["branch"] not in P.EXCLUDE_BRANCHES]
     if not recs:
@@ -246,10 +327,11 @@ def apply_raw(M: pd.DataFrame, K: pd.DataFrame, alias: dict, recs: list[dict]):
         for t in texts:
             if not t:
                 continue
-            kw = normalize(t, alias)
-            if is_site(kw):
-                continue
-            k_rows.append((r["ym"], r["branch"], kw, category(kw)))
+            for t2 in (split_multi(t) if split else [t]):  # split: 검색어마다 한 번씩 (지방흡입 앱 정리 방식)
+                kw = normalize(t2, alias)
+                if is_site(kw):
+                    continue
+                k_rows.append((r["ym"], r["branch"], kw, category(kw)))
     M2 = pd.concat([M[keep_m], pd.DataFrame(m_rows, columns=M.columns)], ignore_index=True)
     K2 = pd.concat([K[keep_k], pd.DataFrame(k_rows, columns=K.columns)], ignore_index=True)
     return M2.sort_values(["ym", "branch"]).reset_index(drop=True), K2
