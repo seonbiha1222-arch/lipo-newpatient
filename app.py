@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v55 (엑셀 내려받기)"
+APP_VERSION = "2026-12-22 · v56 (검색어 개수·유형·부위·지역 · 엑셀 전체)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -998,9 +998,10 @@ with hr:
         "바이럴": _wide(Rx[Rx.kind == P.KIND_VIRAL], ["branch", "label"], "n", {"branch": "지점", "label": "바이럴 경로"}),
         "카페": _wide(Cx, ["branch", "cafe"], "n", {"branch": "지점", "cafe": "카페"}),
     }
-    st.download_button("엑셀 내려받기", to_xlsx(_xl),
-                       file_name=f"{CFG.FILE_PREFIX}_신환_{period.replace(' ', '').replace('~', '-')}.xlsx",
-                       mime=XLSX_MIME, use_container_width=True)
+    DL_SLOT = st.empty()  # 검색키워드 탭에서는 그 탭 엑셀로 바뀜
+    DL_SLOT.download_button("엑셀 내려받기", to_xlsx(_xl),
+                            file_name=f"{CFG.FILE_PREFIX}_신환_{period.replace(' ', '').replace('~', '-')}.xlsx",
+                            mime=XLSX_MIME, use_container_width=True, key="dl_main")
 
 
 # ── 전체 현황 ────────────────────────────────────────────────────────
@@ -1928,7 +1929,21 @@ def render_keywords():
 
     a, b = st.columns([1.3, 1])
     with a, st.container(border=True):
-        card_head("검색어 순위 TOP 15", "띄어쓰기·오타만 다른 검색어는 하나로 묶음")
+        TOPN_OPTS = [15, 30, 50, "전체"]
+        if ss.get("kw_topn") not in TOPN_OPTS:
+            ss["kw_topn"] = 15
+        if ss.get("kw_topcat") not in ["전체 유형"] + KW.CATEGORIES:
+            ss["kw_topcat"] = "전체 유형"
+        th1, th2, th3 = st.columns([2.2, 1.3, 0.9], vertical_alignment="top")
+        with th2:
+            topcat = st.selectbox("유형", ["전체 유형"] + [c for c in KW.CATEGORIES if c != "기타" or (k.cat == "기타").any()],
+                                  key="kw_topcat", label_visibility="collapsed")
+        with th3:
+            topn = st.selectbox("개수", TOPN_OPTS, key="kw_topn", label_visibility="collapsed",
+                                format_func=lambda x: f"{x}개" if x != "전체" else "전체")
+        with th1:
+            card_head(f"검색어 순위 {'TOP ' + str(topn) if topn != '전체' else '전체'}"
+                      + (f" · {topcat}" if topcat != "전체 유형" else ""), "띄어쓰기·오타만 다른 검색어는 하나로 묶음")
         h1, h2, h3, h4 = st.columns([28, 30, 26, 16], gap="small", vertical_alignment="bottom")
         h1.markdown(f'<div style="font-size:12px;font-weight:600;color:{MUTED};padding:0 0 8px 12px">#&nbsp;&nbsp;&nbsp;&nbsp;검색어</div>',
                     unsafe_allow_html=True)
@@ -1940,7 +1955,8 @@ def render_keywords():
                     unsafe_allow_html=True)
         if not has_p:
             cap("비교 기간 B에 검색키워드 데이터가 없어서 비교는 빠져요.")
-        top = vc.head(15)
+        vc_ = (k[k.cat == topcat].kw.value_counts() if topcat != "전체 유형" else vc)
+        top = vc_ if topn == "전체" else vc_.head(int(topn))
         if top.empty:
             cap("기간 A에 적힌 검색어가 없어요.")
         else:
@@ -1958,7 +1974,7 @@ def render_keywords():
                 else:
                     row += '<td></td><td></td>'
                 body += f"<tr>{row}</tr>"
-            kw_table(None, body, cols=(6, 22, 30, 26, 16))
+            kw_table(None, body, cols=(6, 22, 30, 26, 16), max_h=720 if len(top) > 15 else None)
     with b, st.container(border=True):
         card_head("검색어 유형", "검색어를 적은 응답 기준 · 어떤 생각으로 검색했는지")
         cc = k.cat.value_counts()
@@ -1980,6 +1996,47 @@ def render_keywords():
                  + "".join(f'<div><b style="color:{INK}">{c}</b> 예: {e}</div>' for c, e in KW.CAT_EXAMPLES.items())
                  + "</div>")
         st.markdown(html if n_kw else "적힌 검색어가 없어요.", unsafe_allow_html=True)
+
+    def _word_counts(df, fn):
+        c_ = {}
+        for kw_, n_ in df.kw.value_counts().items():
+            for w in fn(kw_):
+                c_[w] = c_.get(w, 0) + int(n_)
+        return pd.Series(c_, dtype=int).sort_values(ascending=False)
+
+    def _word_card(title, sub, fn, color, key_):
+        cur = _word_counts(k, fn)
+        prv = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
+        with st.container(border=True):
+            card_head(title, sub)
+            if cur.empty:
+                cap("기간 A에 해당하는 검색어가 없어요.")
+                return
+            mx = cur.max()
+            html = ""
+            for w, v in cur.head(12).items():
+                pv = int(prv.get(w, 0))
+                html += (f'<div style="display:grid;grid-template-columns:88px 1fr 44px 70px;gap:10px;align-items:center;'
+                         f'padding:5px 0;font-size:14px"><b>{escape(w)}</b>'
+                         f'<div style="height:10px;background:#F2F4F7;border-radius:5px"><div style="width:{v / mx * 100:.0f}%;'
+                         f'height:10px;background:{color};border-radius:5px"></div></div>'
+                         f'<b style="text-align:right">{fmt(v)}</b>'
+                         f'<span style="text-align:right">{kw_delta(v, pv) if has_p else ""}</span></div>')
+            st.markdown(html, unsafe_allow_html=True)
+            pick = st.selectbox("자세히", cur.index.tolist(), key=key_, index=None, placeholder="골라서 들어간 검색어 보기",
+                                label_visibility="collapsed")
+            if pick:
+                kws = k[k.kw.map(lambda x: pick in fn(x))].kw.value_counts()
+                st.markdown(" ".join(kw_chip(x, n, j == 0) for j, (x, n) in enumerate(kws.items())),
+                            unsafe_allow_html=True)
+
+    w1, w2 = st.columns(2)
+    with w1:
+        _word_card("어떤 부위를 검색했나", "검색어에 들어간 부위 · 유형과 상관없이 (팔뚝 람스, 부산 팔뚝 지흡도 포함)",
+                   KW.parts_of, "#0E9384", "kw_part_pick")
+    with w2:
+        _word_card("어느 지역으로 검색했나", "검색어에 들어간 지역 · 가까운 동네는 묶음 (송도·부평 → 인천, 서면·해운대 → 부산)",
+                   KW.regions_of, "#7A5AF8", "kw_region_pick")
 
     with st.container(border=True):
         if ss.get("kw_unit") not in ("월별", "연도별"):
@@ -2065,10 +2122,71 @@ def render_keywords():
                     + '<th>설문 중 비율</th><th class="l" style="width:42%">많이 나온 검색어</th>')
             kw_table(head, body, min_w=820)
 
-    csv = (k.assign(연월=k.ym.map(ym_label)).groupby(["연월", "branch", "cat", "kw"]).size()
-           .rename("건수").reset_index().rename(columns={"branch": "지점", "cat": "유형", "kw": "검색어"}))
-    st.download_button("검색키워드 엑셀 내려받기", to_xlsx({"검색키워드": csv}),
-                       file_name=f"{CFG.FILE_PREFIX}_검색키워드_{cur_lab.replace('~', '-')}.xlsx", mime=XLSX_MIME)
+    # ── 엑셀: 화면에 있는 표 전부 ──
+    lab_a, lab_b = f"기간 A {cur_lab}", (f"비교 B {prev_lab}" if has_p else "비교 B")
+    vpb = vp if has_p else pd.Series(dtype=int)
+
+    def _rate(a_, b_):
+        return round((a_ - b_) / b_ * 100) if b_ else None
+
+    rank = pd.DataFrame([(i, kw_, KW.category(kw_), int(n_), int(vpb.get(kw_, 0)), _rate(int(n_), int(vpb.get(kw_, 0))))
+                         for i, (kw_, n_) in enumerate(vc.items(), 1)],
+                        columns=["순위", "검색어", "유형", lab_a, lab_b, "증감률(%)"])
+    ccx = k.cat.value_counts()
+    cpx = kp.cat.value_counts() if has_p else pd.Series(dtype=int)
+    types = pd.DataFrame([(c, int(ccx.get(c, 0)), round(pct(int(ccx.get(c, 0)), n_kw), 1),
+                           int(cpx.get(c, 0)), round(pct(int(cpx.get(c, 0)), len(kp)), 1) if has_p else None)
+                          for c in sorted(KW.CATEGORIES, key=lambda c_: -int(ccx.get(c_, 0)))],
+                         columns=["유형", lab_a, "비중(%)", lab_b, "B 비중(%)"])
+
+    def _words_df(fn, col):
+        a_ = _word_counts(k, fn)
+        b_ = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
+        rows_ = []
+        for w in a_.index.union(b_.index):
+            kws = k[k.kw.map(lambda x: w in fn(x))].kw.value_counts()
+            rows_.append((w, int(a_.get(w, 0)), int(b_.get(w, 0)), _rate(int(a_.get(w, 0)), int(b_.get(w, 0))),
+                          ", ".join(f"{x}({n})" for x, n in kws.items())))
+        return (pd.DataFrame(rows_, columns=[col, lab_a, lab_b, "증감률(%)", "들어간 검색어(건수)"])
+                .sort_values(lab_a, ascending=False))
+
+    def _by(df_m, df_k, keycol, keys, labf):
+        out_ = []
+        for g_ in keys:
+            mm_ = df_m[df_m[keycol] == g_] if keycol != "ym" else df_m[df_m.ym.isin(g_ if isinstance(g_, list) else [g_])]
+            kk_ = df_k[df_k[keycol] == g_] if keycol != "ym" else df_k[df_k.ym.isin(g_ if isinstance(g_, list) else [g_])]
+            inf, sv = int(mm_.inflow.sum()), int(mm_.survey.sum())
+            resp = int(mm_.written.sum()) if KW_BY_PERSON else len(kk_)
+            t5 = kk_.kw.value_counts().head(5)
+            out_.append((labf(g_), inf, resp, round(pct(inf, sv), 1), ", ".join(f"{x}({n})" for x, n in t5.items())))
+        return pd.DataFrame(out_, columns=["구분", "검색키워드", "검색어 적은 응답", f"{KW_DENOM} 중 비율(%)", "많이 나온 검색어(건수)"])
+
+    years_x = sorted({y // 100 for y in kyms}, reverse=True)
+    monthly = _by(M_, K_, "ym", kyms[::-1], ym_label).rename(columns={"구분": "월"})
+    yearly = _by(M_, K_, "ym", [[y for y in kyms if y // 100 == yr] for yr in years_x],
+                 lambda g_: f"{g_[0] // 100}년").rename(columns={"구분": "연도"})
+    branches = _by(m, k, "branch", m.groupby("branch").inflow.sum().sort_values(ascending=False).index.tolist(),
+                   lambda b_: b_).rename(columns={"구분": "지점"})
+    summary = pd.DataFrame([
+        ("기간", cur_lab, prev_lab or "-"),
+        ("지점", who, who),
+        ("검색키워드", inflow, p_inflow if has_p else None),
+        (f"{KW_DENOM} 수", survey, p_survey if has_p else None),
+        (f"{KW_DENOM} 중 검색키워드 비율(%)", round(pct(inflow, survey), 1), round(pct(p_inflow, p_survey), 1) if has_p else None),
+        ("검색어를 적은 응답", written if KW_BY_PERSON else n_kw, None),
+        ("체크만", max(inflow - written, 0), None),
+        ("가장 많이 쓴 검색어", vc.index[0] if not vc.empty else "-", vpb.index[0] if has_p and not vpb.empty else "-"),
+        ("검색어 종류", k.kw.nunique(), kp.kw.nunique() if has_p else None),
+    ], columns=["항목", "기간 A", "비교 기간 B"])
+    detail = (k.assign(연월=k.ym.map(ym_label)).groupby(["연월", "branch", "cat", "kw"]).size()
+              .rename("건수").reset_index().rename(columns={"branch": "지점", "cat": "유형", "kw": "검색어"}))
+    kw_xlsx = to_xlsx({"요약": summary, "검색어 순위(전체)": rank, "검색어 유형": types,
+                       "부위별": _words_df(KW.parts_of, "부위"), "지역별": _words_df(KW.regions_of, "지역"),
+                       "월별": monthly, "연도별": yearly, "지점별": branches, "상세(연월·지점·검색어)": detail})
+    kw_name = f"{CFG.FILE_PREFIX}_검색키워드_{who.replace(' ', '')}_{cur_lab.replace('~', '-')}.xlsx"
+    st.download_button("검색키워드 엑셀 내려받기", kw_xlsx, file_name=kw_name, mime=XLSX_MIME, key="dl_kw_bottom")
+    DL_SLOT.download_button("검색키워드 엑셀 내려받기", kw_xlsx, file_name=kw_name, mime=XLSX_MIME,
+                            use_container_width=True, key="dl_kw_top")
 
 
 # ── 탭 ───────────────────────────────────────────────────────────────

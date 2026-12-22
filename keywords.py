@@ -335,3 +335,33 @@ def apply_raw(M: pd.DataFrame, K: pd.DataFrame, alias: dict, recs: list[dict], s
     M2 = pd.concat([M[keep_m], pd.DataFrame(m_rows, columns=M.columns)], ignore_index=True)
     K2 = pd.concat([K[keep_k], pd.DataFrame(k_rows, columns=K.columns)], ignore_index=True)
     return M2.sort_values(["ym", "branch"]).reset_index(drop=True), K2
+
+
+# ── 부위·지역 단어 뽑기 (유형과 상관없이 검색어 안에 들어 있는 부위·지역) ──────────
+_PART_ORDER = sorted(PART, key=len, reverse=True)
+_PART_NAME = {"팔": "팔뚝", "배": "복부", "뱃살": "복부", "아랫배": "복부", "턱": "턱·이중턱", "이중턱": "턱·이중턱"}
+_REGION_ORDER = sorted(REGIONS, key=len, reverse=True)
+_REGION_NAME = {"신사": "강남", "평촌": "안양", "범계": "안양", "인계동": "수원", "서현": "분당", "신중동": "부천", "성신": "성신여대",
+                "부평": "인천", "송도": "인천", "청라": "인천", "서면": "부산", "해운대": "부산"}
+
+
+def _find(words, order, names, k):
+    s = _key(k)
+    out = []
+    for w in order:
+        if w in s:
+            nm = names.get(w, w)
+            if nm not in out:
+                out.append(nm)
+            s = s.replace(w, " ")  # '이중턱' 뒤에 '턱'이 또 잡히지 않게
+    return out
+
+
+def parts_of(k: str) -> list[str]:
+    """'팔뚝 지방흡입' → ['팔뚝'], '부산 팔 허벅지' → ['팔뚝', '허벅지']"""
+    return _find(PART, _PART_ORDER, _PART_NAME, k)
+
+
+def regions_of(k: str) -> list[str]:
+    """'부산지방흡입' → ['부산'], '송도 람스' → ['인천'] (가까운 지역은 묶음)"""
+    return _find(REGIONS, _REGION_ORDER, _REGION_NAME, k)
