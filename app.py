@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v56 (검색어 개수·유형·부위·지역 · 엑셀 전체)"
+APP_VERSION = "2026-12-22 · v57 (부위·지역 세부 보기)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2004,7 +2004,8 @@ def render_keywords():
                 c_[w] = c_.get(w, 0) + int(n_)
         return pd.Series(c_, dtype=int).sort_values(ascending=False)
 
-    def _word_card(title, sub, fn, color, key_):
+    def _word_card(title, sub, fn, pair_fn, color, key_, none_label):
+        """막대 = 큰 묶음(시·도 / 부위 묶음). 이름 버튼을 누르면 → 세부(구·동 / 실제 부위) + 들어간 검색어"""
         cur = _word_counts(k, fn)
         prv = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
         with st.container(border=True):
@@ -2023,20 +2024,39 @@ def render_keywords():
                          f'<b style="text-align:right">{fmt(v)}</b>'
                          f'<span style="text-align:right">{kw_delta(v, pv) if has_p else ""}</span></div>')
             st.markdown(html, unsafe_allow_html=True)
-            pick = st.selectbox("자세히", cur.index.tolist(), key=key_, index=None, placeholder="골라서 들어간 검색어 보기",
-                                label_visibility="collapsed")
+            opts = cur.index.tolist()
+            if ss.get(key_) not in opts:
+                ss[key_] = None
+            pick = st.pills("세부", opts, key=key_, selection_mode="single", label_visibility="collapsed")
             if pick:
-                kws = k[k.kw.map(lambda x: pick in fn(x))].kw.value_counts()
-                st.markdown(" ".join(kw_chip(x, n, j == 0) for j, (x, n) in enumerate(kws.items())),
-                            unsafe_allow_html=True)
+                det, kws = {}, {}
+                for kw_, n_ in k.kw.value_counts().items():
+                    for g_, d_ in pair_fn(kw_):
+                        if g_ == pick:
+                            lab_ = d_ or none_label.format(pick)
+                            det[lab_] = det.get(lab_, 0) + int(n_)
+                            kws[kw_] = int(n_)
+                det = sorted(det.items(), key=lambda x: -x[1])
+                dm = max(v for _, v in det)
+                st.markdown(
+                    f'<div style="margin:6px 0 2px;font-size:13px;font-weight:700">{escape(pick)} 세부</div>'
+                    + "".join(f'<div style="display:grid;grid-template-columns:110px 1fr 40px;gap:10px;align-items:center;'
+                              f'padding:3px 0;font-size:13px"><span>{escape(d_)}</span>'
+                              f'<div style="height:8px;background:#F2F4F7;border-radius:4px"><div style="width:{v_ / dm * 100:.0f}%;'
+                              f'height:8px;background:{color};opacity:.6;border-radius:4px"></div></div>'
+                              f'<b style="text-align:right">{fmt(v_)}</b></div>' for d_, v_ in det)
+                    + f'<div style="margin:10px 0 2px;font-size:13px;font-weight:700">들어간 검색어</div>'
+                    + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
+                               enumerate(sorted(kws.items(), key=lambda x: -x[1]))),
+                    unsafe_allow_html=True)
 
     w1, w2 = st.columns(2)
     with w1:
         _word_card("어떤 부위를 검색했나", "검색어에 들어간 부위 · 유형과 상관없이 (팔뚝 람스, 부산 팔뚝 지흡도 포함)",
-                   KW.parts_of, "#0E9384", "kw_part_pick")
+                   KW.parts_of, KW.part_pairs, "#0E9384", "kw_part_pick", "{}")
     with w2:
-        _word_card("어느 지역으로 검색했나", "검색어에 들어간 지역 · 가까운 동네는 묶음 (송도·부평 → 인천, 서면·해운대 → 부산)",
-                   KW.regions_of, "#7A5AF8", "kw_region_pick")
+        _word_card("어느 지역으로 검색했나", "검색어에 들어간 지역 · 시·도 단위, 구·동은 세부에서 (유성·둔산 → 대전)",
+                   KW.regions_of, KW.region_pairs, "#7A5AF8", "kw_region_pick", "{} (구·동 없이)")
 
     with st.container(border=True):
         if ss.get("kw_unit") not in ("월별", "연도별"):
@@ -2150,6 +2170,20 @@ def render_keywords():
         return (pd.DataFrame(rows_, columns=[col, lab_a, lab_b, "증감률(%)", "들어간 검색어(건수)"])
                 .sort_values(lab_a, ascending=False))
 
+    def _pairs_df(pair_fn, c1, c2, none_label):
+        def cnt(df):
+            c_ = {}
+            for kw_, n_ in df.kw.value_counts().items():
+                for g_, d_ in pair_fn(kw_):
+                    key_ = (g_, d_ or none_label.format(g_))
+                    c_[key_] = c_.get(key_, 0) + int(n_)
+            return c_
+        a_, b_ = cnt(k), (cnt(kp) if has_p else {})
+        rows_ = [(g_, d_, a_.get((g_, d_), 0), b_.get((g_, d_), 0), _rate(a_.get((g_, d_), 0), b_.get((g_, d_), 0)))
+                 for g_, d_ in set(a_) | set(b_)]
+        return (pd.DataFrame(rows_, columns=[c1, c2, lab_a, lab_b, "증감률(%)"])
+                .sort_values([c1, lab_a], ascending=[True, False]))
+
     def _by(df_m, df_k, keycol, keys, labf):
         out_ = []
         for g_ in keys:
@@ -2181,7 +2215,10 @@ def render_keywords():
     detail = (k.assign(연월=k.ym.map(ym_label)).groupby(["연월", "branch", "cat", "kw"]).size()
               .rename("건수").reset_index().rename(columns={"branch": "지점", "cat": "유형", "kw": "검색어"}))
     kw_xlsx = to_xlsx({"요약": summary, "검색어 순위(전체)": rank, "검색어 유형": types,
-                       "부위별": _words_df(KW.parts_of, "부위"), "지역별": _words_df(KW.regions_of, "지역"),
+                       "부위별": _words_df(KW.parts_of, "부위"),
+                       "부위 세부": _pairs_df(KW.part_pairs, "부위", "적힌 부위", "{}"),
+                       "지역별": _words_df(KW.regions_of, "지역"),
+                       "지역 세부": _pairs_df(KW.region_pairs, "시·도", "구·동", "{} (구·동 없이)"),
                        "월별": monthly, "연도별": yearly, "지점별": branches, "상세(연월·지점·검색어)": detail})
     kw_name = f"{CFG.FILE_PREFIX}_검색키워드_{who.replace(' ', '')}_{cur_lab.replace('~', '-')}.xlsx"
     st.download_button("검색키워드 엑셀 내려받기", kw_xlsx, file_name=kw_name, mime=XLSX_MIME, key="dl_kw_bottom")
