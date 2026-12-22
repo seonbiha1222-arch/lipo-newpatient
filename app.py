@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v54 (람스·지방흡입 공통)"
+APP_VERSION = "2026-12-22 · v55 (엑셀 내려받기)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -945,6 +945,27 @@ def filter_chips():
             + chip("유입경로", CH) + chip("전년 동기", prev_txt))
 
 
+def to_xlsx(sheets: dict) -> bytes:
+    """{시트 이름: 표} → 엑셀(.xlsx). 첫 줄 고정, 칸 너비 맞춤."""
+    import io
+    from openpyxl.styles import Font, PatternFill
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in sheets.items():
+            df.to_excel(xw, sheet_name=name[:31], index=False)
+            ws = xw.sheets[name[:31]]
+            ws.freeze_panes = "B2" if df.shape[1] > 3 else "A2"
+            for c in ws[1]:
+                c.font = Font(bold=True)
+                c.fill = PatternFill("solid", fgColor="F2F4F7")
+            for col in ws.columns:
+                w = max(len(str(c.value or "")) for c in col)
+                ws.column_dimensions[col[0].column_letter].width = min(max(8, w * 1.6 + 2), 40)
+    return buf.getvalue()
+
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
 hl, hr = st.columns([4, 1], vertical_alignment="bottom")
 with hl:
     st.markdown(
@@ -957,11 +978,29 @@ with hl:
     )
 with hr:
     Rx = R if branch == ALL else R[R.branch == branch]  # 지점을 고르면(또는 지점 권한이면) 그 지점만
-    export = Rx.assign(연월=Rx.ym.map(ym_label)).pivot_table(
-        index=["branch", "kind", "label"], columns="연월", values="n", aggfunc="sum", fill_value=0)
-    st.download_button("CSV 내려받기", export.to_csv().encode("utf-8-sig"),
-                       file_name=f"{CFG.FILE_PREFIX}_신환_{period.replace(' ', '')}.csv", mime="text/csv",
-                       use_container_width=True)
+    Hx = H if branch == ALL else H[H.branch == branch]
+    Cx = C if branch == ALL else C[C.branch == branch]
+
+    def _wide(df, index, val, names):
+        """지점 × 항목 줄, 달마다 칸 + 합계 칸"""
+        if df.empty:
+            return pd.DataFrame(columns=list(names.values()))
+        t = df.assign(연월=df.ym.map(ym_label)).pivot_table(index=index, columns="연월", values=val,
+                                                          aggfunc="sum", fill_value=0)
+        t["합계"] = t.sum(axis=1)
+        return t.reset_index().rename(columns=names)
+
+    _xl = {
+        "신환": _wide(Hx, ["branch"], "patients", {"branch": "지점"}),
+        "지역": _wide(Rx[Rx.kind == P.KIND_REGION], ["branch", "sido", "label"], "n",
+                    {"branch": "지점", "sido": "시·도", "label": "지역"}),
+        "유입경로": _wide(Rx[Rx.kind == P.KIND_CHANNEL], ["branch", "label"], "n", {"branch": "지점", "label": "유입경로"}),
+        "바이럴": _wide(Rx[Rx.kind == P.KIND_VIRAL], ["branch", "label"], "n", {"branch": "지점", "label": "바이럴 경로"}),
+        "카페": _wide(Cx, ["branch", "cafe"], "n", {"branch": "지점", "cafe": "카페"}),
+    }
+    st.download_button("엑셀 내려받기", to_xlsx(_xl),
+                       file_name=f"{CFG.FILE_PREFIX}_신환_{period.replace(' ', '').replace('~', '-')}.xlsx",
+                       mime=XLSX_MIME, use_container_width=True)
 
 
 # ── 전체 현황 ────────────────────────────────────────────────────────
@@ -2028,8 +2067,8 @@ def render_keywords():
 
     csv = (k.assign(연월=k.ym.map(ym_label)).groupby(["연월", "branch", "cat", "kw"]).size()
            .rename("건수").reset_index().rename(columns={"branch": "지점", "cat": "유형", "kw": "검색어"}))
-    st.download_button("검색키워드 CSV 내려받기", csv.to_csv(index=False).encode("utf-8-sig"),
-                       file_name=f"{CFG.FILE_PREFIX}_검색키워드_{cur_lab.replace('~', '-')}.csv", mime="text/csv")
+    st.download_button("검색키워드 엑셀 내려받기", to_xlsx({"검색키워드": csv}),
+                       file_name=f"{CFG.FILE_PREFIX}_검색키워드_{cur_lab.replace('~', '-')}.xlsx", mime=XLSX_MIME)
 
 
 # ── 탭 ───────────────────────────────────────────────────────────────
