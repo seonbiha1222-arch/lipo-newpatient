@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v59 (부위·지역 선택 칸)"
+APP_VERSION = "2026-12-22 · v60 (부위·지역 카드 높이 맞춤)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2037,7 +2037,7 @@ def render_keywords():
     def _region_card():
         """시·도를 고르면 → 그 안의 구·동 막대 + 들어간 검색어"""
         cur = _word_counts(k, KW.regions_of)
-        with st.container(border=True):
+        with st.container(border=True, key="eqkwregion"):
             card_head("어느 지역으로 검색했나", "시·도별 구·동 · 검색어에 지역이 들어간 것만")
             if cur.empty:
                 cap("기간 A에 지역이 들어간 검색어가 없어요.")
@@ -2046,7 +2046,7 @@ def render_keywords():
             if ss.get("kw_region_pick") not in opts:
                 ss["kw_region_pick"] = opts[0]
             city = st.selectbox("시·도", opts, key="kw_region_pick", label_visibility="collapsed",
-                                format_func=lambda c: f"{c}  ·  {fmt(int(cur.get(c, 0)))}건") or opts[0]
+                                ) or opts[0]
             det, kws = _pair_counts(k, KW.region_pairs, city, "구·동 없이")
             detp, _ = _pair_counts(kp, KW.region_pairs, city, "구·동 없이") if has_p else (pd.Series(dtype=int), {})
             st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(city)} 세부 지역</div>'
@@ -2059,7 +2059,7 @@ def render_keywords():
         """막대 = 큰 묶음(시·도 / 부위 묶음). 이름 버튼을 누르면 → 세부(구·동 / 실제 부위) + 들어간 검색어"""
         cur = _word_counts(k, fn)
         prv = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
-        with st.container(border=True):
+        with st.container(border=True, key="eqkwpart"):
             card_head(title, sub)
             if cur.empty:
                 cap("기간 A에 해당하는 검색어가 없어요.")
@@ -2068,8 +2068,7 @@ def render_keywords():
             opts = cur.index.tolist()
             if ss.get(key_) not in opts:
                 ss[key_] = opts[0]
-            pick = st.selectbox("세부", opts, key=key_, label_visibility="collapsed",
-                                format_func=lambda c: f"{c}  ·  {fmt(int(cur.get(c, 0)))}건")
+            pick = st.selectbox("세부", opts, key=key_, label_visibility="collapsed")
             if pick:
                 det, kws = _pair_counts(k, pair_fn, pick, none_label)
                 detp, _ = _pair_counts(kp, pair_fn, pick, none_label) if has_p else (pd.Series(dtype=int), {})
