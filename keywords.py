@@ -393,6 +393,7 @@ PART_GROUPS = {
     "지방이식": ["지방이식", "이식", "허파고리", "배파가리", "가슴", "골반"],
     "종아리": ["종아리", "발목"],
 }
+PART_ORDER = ["복부", "팔", "허벅지", "지방이식", "얼굴", "종아리"]  # 화면에 보이는 순서
 _PART_WORDS = sorted(((w, g) for g, ws in PART_GROUPS.items() for w in ws), key=lambda x: -len(x[0]))
 _REGION_ORDER = sorted(REGIONS, key=len, reverse=True)
 # 세부 지역(동네·구) → 시·도. 여기 없는 지역 이름은 그 자체가 시·도 단위

@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v61 (지역 단독 표시)"
+APP_VERSION = "2026-12-22 · v62 (부위 순서 · 지역은 간 지점 기준)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2035,30 +2035,51 @@ def render_keywords():
         return pd.Series(det, dtype=int).sort_values(ascending=False), kws
 
     def _region_card():
-        """시·도를 고르면 → 그 안의 구·동 막대 + 들어간 검색어"""
-        cur = _word_counts(k, KW.regions_of)
+        """지점을 고르면 → 그 지점에 실제로 온 신환이 검색어에 적은 지역 (먼 지역도 그대로)"""
+        def lab_(c_, s_):
+            return f"{c_} (단독)" if s_ is None else f"{c_} · {s_}"
+
+        def by_branch(df):
+            tot, det, kws = {}, {}, {}
+            for (br_, kw_), n_ in df.groupby(["branch", "kw"]).size().items():
+                pr = KW.region_pairs(kw_)
+                if not pr:
+                    continue
+                tot[br_] = tot.get(br_, 0) + int(n_)
+                for c_, s_ in pr:
+                    det.setdefault(br_, {})
+                    det[br_][lab_(c_, s_)] = det[br_].get(lab_(c_, s_), 0) + int(n_)
+                kws.setdefault(br_, {})[kw_] = int(n_)
+            return tot, det, kws
+
+        tot, det, kws = by_branch(k)
+        _t, detp, _k = by_branch(kp) if has_p else ({}, {}, {})
         with st.container(border=True, key="eqkwregion"):
-            card_head("어느 지역으로 검색했나", "시·도별 구·동 · 검색어에 지역이 들어간 것만")
-            if cur.empty:
+            card_head("어느 지역으로 검색했나", "지점을 고르면 그 지점에 온 신환이 검색어에 적은 지역 · 먼 지역도 그대로")
+            if not tot:
                 cap("기간 A에 지역이 들어간 검색어가 없어요.")
+                st.markdown('<div style="height:14px"></div>', unsafe_allow_html=True)
                 return
-            opts = cur.index.tolist()
+            opts = sorted(tot, key=lambda b_: -tot[b_])
             if ss.get("kw_region_pick") not in opts:
-                ss["kw_region_pick"] = opts[0]
-            city = st.selectbox("시·도", opts, key="kw_region_pick", label_visibility="collapsed",
-                                ) or opts[0]
-            det, kws = _pair_counts(k, KW.region_pairs, city, "{} (단독)")
-            detp, _ = _pair_counts(kp, KW.region_pairs, city, "{} (단독)") if has_p else (pd.Series(dtype=int), {})
-            st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(city)} 세부 지역</div>'
-                        + _bars_html(det, detp, "#7A5AF8")
+                ss["kw_region_pick"] = branch if branch in opts else opts[0]
+            br = st.selectbox("지점", opts, key="kw_region_pick", label_visibility="collapsed") or opts[0]
+            cur = pd.Series(det.get(br, {}), dtype=int).sort_values(ascending=False)
+            prv = pd.Series(detp.get(br, {}), dtype=int)
+            st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(br)} 신환이 검색한 지역</div>'
+                        + _bars_html(cur, prv, "#7A5AF8")
                         + f'<div style="margin:12px 0 4px;font-size:13px;font-weight:700">들어간 검색어</div>'
-                        + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in enumerate(sorted(kws.items(), key=lambda x: -x[1]))),
+                        + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
+                                   enumerate(sorted(kws.get(br, {}).items(), key=lambda x: -x[1])))
+                        + '<div style="height:14px"></div>',
                         unsafe_allow_html=True)
 
     def _word_card(title, sub, fn, pair_fn, color, key_, none_label):
         """막대 = 큰 묶음(시·도 / 부위 묶음). 이름 버튼을 누르면 → 세부(구·동 / 실제 부위) + 들어간 검색어"""
         cur = _word_counts(k, fn)
         prv = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
+        if fn is KW.parts_of:  # 부위는 정해진 순서로 (복부 > 팔 > 허벅지 > 지방이식 > 얼굴 > 종아리)
+            cur = cur.reindex([g for g in KW.PART_ORDER if g in cur.index])
         with st.container(border=True, key="eqkwpart"):
             card_head(title, sub)
             if cur.empty:
@@ -2077,7 +2098,8 @@ def render_keywords():
                     + _bars_html(det, detp, color, small=True)
                     + f'<div style="margin:10px 0 2px;font-size:13px;font-weight:700">들어간 검색어</div>'
                     + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
-                               enumerate(sorted(kws.items(), key=lambda x: -x[1]))),
+                               enumerate(sorted(kws.items(), key=lambda x: -x[1])))
+                    + '<div style="height:14px"></div>',
                     unsafe_allow_html=True)
 
     w1, w2 = st.columns(2)
@@ -2213,6 +2235,21 @@ def render_keywords():
         return (pd.DataFrame(rows_, columns=[c1, c2, lab_a, lab_b, "증감률(%)"])
                 .sort_values([c1, lab_a], ascending=[True, False]))
 
+    def _branch_region_df():
+        """지점(신환이 실제로 간 곳) × 검색어에 적은 지역"""
+        def cnt(df):
+            c_ = {}
+            for (br_, kw_), n_ in df.groupby(["branch", "kw"]).size().items():
+                for ci, sb in KW.region_pairs(kw_):
+                    key_ = (br_, f"{ci} (단독)" if sb is None else f"{ci} · {sb}")
+                    c_[key_] = c_.get(key_, 0) + int(n_)
+            return c_
+        a_, b_ = cnt(k), (cnt(kp) if has_p else {})
+        rows_ = [(br_, rg, a_.get((br_, rg), 0), b_.get((br_, rg), 0), _rate(a_.get((br_, rg), 0), b_.get((br_, rg), 0)))
+                 for br_, rg in set(a_) | set(b_)]
+        return (pd.DataFrame(rows_, columns=["지점", "검색한 지역", lab_a, lab_b, "증감률(%)"])
+                .sort_values(["지점", lab_a], ascending=[True, False]))
+
     def _by(df_m, df_k, keycol, keys, labf):
         out_ = []
         for g_ in keys:
@@ -2248,6 +2285,7 @@ def render_keywords():
                        "부위 세부": _pairs_df(KW.part_pairs, "부위", "적힌 부위", "{}"),
                        "지역별": _words_df(KW.regions_of, "지역"),
                        "지역 세부": _pairs_df(KW.region_pairs, "시·도", "구·동", "{} (단독)"),
+                       "지점별 검색 지역": _branch_region_df(),
                        "월별": monthly, "연도별": yearly, "지점별": branches, "상세(연월·지점·검색어)": detail})
     kw_name = f"{CFG.FILE_PREFIX}_검색키워드_{who.replace(' ', '')}_{cur_lab.replace('~', '-')}.xlsx"
     st.download_button("검색키워드 엑셀 내려받기", kw_xlsx, file_name=kw_name, mime=XLSX_MIME, key="dl_kw_bottom")
