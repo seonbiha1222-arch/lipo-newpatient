@@ -1,4 +1,4 @@
-"""지방흡입 신환 유입 대시보드 (Streamlit) — 람스 앱과 같은 코드, config.py만 다름
+"""신환 유입 대시보드 (Streamlit) — 람스·지방흡입 두 앱이 같은 파일을 씀. 앱마다 다른 것은 config.py에만
 
 실행:  streamlit run app.py
 데이터: data/<연도>/*.xlsx  (월별 신환조사 파일)
@@ -22,9 +22,11 @@ DATA_DIR = Path(__file__).parent / "data"
 KW_DIR = Path(__file__).parent / "keywords"
 # keywords.py(분류 규칙)를 고치면 저장해 둔 결과를 버리고 다시 읽도록, 규칙 파일 내용으로 표시를 만듦
 import hashlib as _hl
-KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
+KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hexdigest()
+# parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
+PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-21 · 지방흡입 v5"
+APP_VERSION = "2026-12-22 · v54 (람스·지방흡입 공통)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -122,7 +124,7 @@ button[kind="primary"], button[data-testid="stBaseButton-primary"] {{ background
 
 # ── 데이터 ───────────────────────────────────────────────────────────
 @st.cache_data(show_spinner="엑셀 파일을 읽는 중…")
-def load_data(folder_sig: tuple, store_sig: tuple, uploads: tuple):
+def load_data(folder_sig: tuple, store_sig: tuple, uploads: tuple, rules_sig: str = ""):
     files = P.files_in_folder(DATA_DIR)                      # 1) GitHub data 폴더
     for path, _updated in store_sig:                        # 2) 앱에서 올려 저장한 파일 (같은 달이면 이게 우선)
         try:
@@ -375,7 +377,7 @@ kw_up = [u for u in uploaded if file_kind(u.name, u.getvalue()) == "kw"]
 kw_raw_up = [u for u in uploaded if file_kind(u.name, u.getvalue()) == "kw_raw"]
 uploaded = [u for u in uploaded if file_kind(u.name, u.getvalue()) == "survey"]
 rec, heads, cafes, log = load_data(folder_signature(), stored_signature(STORE_NONCE),
-                                   tuple((u.name, u.getvalue()) for u in uploaded))
+                                   tuple((u.name, u.getvalue()) for u in uploaded), PARSER_RULES_SIG)
 try:
     KM, KK, KW_SRC = load_keywords(kw_folder_signature(), kw_stored_signature(STORE_NONCE),
                                    kw_up[-1].getvalue() if kw_up else None,
