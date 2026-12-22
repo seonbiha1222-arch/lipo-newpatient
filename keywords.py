@@ -33,7 +33,13 @@ NOISE = {"/", "#", "ㅂ", "ㄹ", "제일 유명해서", "알고있음", "."}
 
 REGIONS = ["강남", "신사", "영등포", "수원", "분당", "노원", "천안", "천호", "일산", "안양", "평촌", "범계", "신촌",
            "홍대", "청주", "해운대", "부천", "성신", "서현", "인계동", "동탄", "강서", "강동", "서울", "부산", "대구",
-           "인천", "대전", "광주", "부평", "송도", "청라", "마포", "잠실", "목동", "신중동", "창원", "세종", "서면", "울산", "김해", "포항"]
+           "인천", "대전", "광주", "부평", "송도", "청라", "마포", "잠실", "목동", "신중동", "창원", "세종", "서면", "울산", "김해", "포항",
+           # 2026.12 추가: 그 밖의 시·군과 동네 (동네는 아래 _REGION_NAME에서 시로 묶음)
+           "전주", "제주", "김포", "파주", "고양", "용인", "성남", "화성", "평택", "오산", "안산", "시흥", "광명", "하남", "남양주",
+           "의정부", "이천", "원주", "춘천", "강릉", "아산", "익산", "군산", "목포", "여수", "순천", "진주", "양산", "구미", "경주",
+           "경산", "거제", "통영", "서초", "송파", "용산", "종로", "성수", "건대", "여의도", "왕십리", "광교", "판교", "위례", "미사",
+           "다산", "운정", "배곧", "검단", "구월", "주안", "수성", "동성로", "둔산", "유성", "노은", "도안", "충장로", "센텀",
+           "광안리", "남포", "연산동", "부전", "상동"]
 BRAND = ["람스", "365", "mc", "함스", "람수"]
 PART = ["허파고리", "골반", "다리", "뒷볼록", "심부볼", "팔", "허벅지", "이중턱", "복부", "뱃살", "배", "종아리", "얼굴", "옆구리", "승마살", "부유방",
         "러브핸들", "등", "턱", "무릎", "하체", "엉덩이", "가슴", "아랫배"]
@@ -59,6 +65,43 @@ def _key(k: str) -> str:
 
 # 검색어에서 아예 빼는 말
 DROP_WORDS = {"bbl", "베이저"}
+
+
+# ── 검색어 다듬기 (모든 파일 형식에 똑같이) ─────────────────────────────
+# 1) '네이버 람스 잘하는 곳', '네이버/대구 지방분해주사' → 어디서 검색했는지(사이트 이름)는 빼고 검색어만
+_SITE_PREFIX = re.compile(r"^\s*(네이버|naver|구글|google|다음|유튜브|인스타그램|인스타)\s*(에서|으로|로|에)?\s*[/.,·:]*\s*", re.I)
+# 2) '영화관에서 광고본거 생각나서 지방흡입 검색', '지방흡입 찾아보다 나옴' 같은 문장 → 핵심 검색어만
+_SENTENCE = ("검색", "찾아", "나옴", "나와서", "보다가", "보다 ", "생각나서", "광고", "보고", "봤")
+_CORE = ["지방흡입", "지방추출주사", "지방분해주사", "지방추출", "지방분해", "지방주사", "지흡", "무한람스", "람스", "365mc"]
+
+
+def clean_kw(kw: str) -> str:
+    t = re.sub(r"\s+", " ", str(kw)).strip()
+    t2 = _SITE_PREFIX.sub("", t).strip(" /.,·")
+    if t2 and t2 != t:
+        t = t2
+    # '다이어트 검색', '인천람스검색' → 끝에 붙은 '검색'은 뺌
+    t3 = re.sub(r"\s*(을|를)?\s*(검색(했어요|했음|했다|함|해서|해봄|했)?|찾아봄|찾아봤어요)\s*$", "", t).strip()
+    if t3:
+        t = t3
+    if any(w in t for w in _SENTENCE) and len(t.replace(" ", "")) >= 7:
+        low = t.lower()
+        for c in _CORE:
+            if c in low.replace(" ", ""):
+                return c
+    return t
+
+
+def unify_spacing(K: pd.DataFrame) -> pd.DataFrame:
+    """띄어쓰기만 다른 검색어('인천람스' / '인천 람스')는 가장 많이 쓴 모양 하나로."""
+    if K.empty:
+        return K
+    key = K.kw.map(_nk)
+    best = K.assign(_k=key).groupby(["_k", "kw"]).size().reset_index(name="n") \
+        .sort_values(["_k", "n"], ascending=[True, False]).drop_duplicates("_k").set_index("_k").kw
+    K = K.assign(kw=key.map(best))
+    K["cat"] = K.kw.map(category)
+    return K
 
 
 def is_site(k: str) -> bool:
@@ -151,7 +194,7 @@ def load_by_branch_sheets(wb) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
                 elif name.startswith("체크만"):
                     rec["check"] += n
                 elif n:
-                    kw = TYPO.get(name, name)
+                    kw = clean_kw(TYPO.get(name, name))
                     if is_site(kw):
                         continue
                     K += [(ym, br, kw, category(kw))] * n
@@ -160,7 +203,7 @@ def load_by_branch_sheets(wb) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     Kdf = pd.DataFrame(K, columns=["ym", "branch", "kw", "cat"])
     if Mdf.empty:
         raise ValueError("지점 시트에서 '검색어' 줄을 찾지 못했어요.")
-    return Mdf.sort_values(["ym", "branch"]).reset_index(drop=True), Kdf, alias
+    return Mdf.sort_values(["ym", "branch"]).reset_index(drop=True), unify_spacing(Kdf), alias
 
 
 def _ym(v) -> int | None:
@@ -247,7 +290,7 @@ def load(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
             alias.setdefault(_nk(kw), str(kw).strip())
         if not ym or not br or br in P.EXCLUDE_BRANCHES or kw is None or not str(kw).strip():
             continue
-        kw = TYPO.get(str(kw).strip(), str(kw).strip())
+        kw = clean_kw(TYPO.get(str(kw).strip(), str(kw).strip()))
         if is_site(kw):
             continue
         K.append((ym, br, kw, category(kw)))
@@ -255,7 +298,7 @@ def load(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     K = pd.DataFrame(K, columns=["ym", "branch", "kw", "cat"])
     if M.empty:
         raise ValueError("'지점별 월별 검색어' 시트에서 데이터를 찾지 못했어요.")
-    return M, K, alias
+    return M, unify_spacing(K), alias
 
 
 # ── 월별 원본 파일 ('설문 제출 통계' 엑셀, 응답자 한 줄씩) ─────────────────
@@ -328,13 +371,13 @@ def apply_raw(M: pd.DataFrame, K: pd.DataFrame, alias: dict, recs: list[dict], s
             if not t:
                 continue
             for t2 in (split_multi(t) if split else [t]):  # split: 검색어마다 한 번씩 (지방흡입 앱 정리 방식)
-                kw = normalize(t2, alias)
+                kw = clean_kw(normalize(t2, alias))
                 if is_site(kw):
                     continue
                 k_rows.append((r["ym"], r["branch"], kw, category(kw)))
     M2 = pd.concat([M[keep_m], pd.DataFrame(m_rows, columns=M.columns)], ignore_index=True)
     K2 = pd.concat([K[keep_k], pd.DataFrame(k_rows, columns=K.columns)], ignore_index=True)
-    return M2.sort_values(["ym", "branch"]).reset_index(drop=True), K2
+    return M2.sort_values(["ym", "branch"]).reset_index(drop=True), unify_spacing(K2)
 
 
 # ── 부위·지역 단어 뽑기 (유형과 상관없이 검색어 안에 들어 있는 부위·지역) ──────────
@@ -342,7 +385,10 @@ _PART_ORDER = sorted(PART, key=len, reverse=True)
 _PART_NAME = {"팔": "팔뚝", "배": "복부", "뱃살": "복부", "아랫배": "복부", "턱": "턱·이중턱", "이중턱": "턱·이중턱"}
 _REGION_ORDER = sorted(REGIONS, key=len, reverse=True)
 _REGION_NAME = {"신사": "강남", "평촌": "안양", "범계": "안양", "인계동": "수원", "서현": "분당", "신중동": "부천", "성신": "성신여대",
-                "부평": "인천", "송도": "인천", "청라": "인천", "서면": "부산", "해운대": "부산"}
+                "부평": "인천", "송도": "인천", "청라": "인천", "서면": "부산", "해운대": "부산",
+                "구월": "인천", "주안": "인천", "검단": "인천", "센텀": "부산", "광안리": "부산", "남포": "부산", "연산동": "부산",
+                "부전": "부산", "둔산": "대전", "유성": "대전", "노은": "대전", "도안": "대전", "수성": "대구", "동성로": "대구",
+                "충장로": "광주", "상동": "부천", "광교": "수원", "판교": "분당", "배곧": "시흥", "운정": "파주", "다산": "남양주", "미사": "하남"}
 
 
 def _find(words, order, names, k):
