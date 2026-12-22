@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v60 (부위·지역 카드 높이 맞춤)"
+APP_VERSION = "2026-12-22 · v61 (지역 단독 표시)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2047,8 +2047,8 @@ def render_keywords():
                 ss["kw_region_pick"] = opts[0]
             city = st.selectbox("시·도", opts, key="kw_region_pick", label_visibility="collapsed",
                                 ) or opts[0]
-            det, kws = _pair_counts(k, KW.region_pairs, city, "구·동 없이")
-            detp, _ = _pair_counts(kp, KW.region_pairs, city, "구·동 없이") if has_p else (pd.Series(dtype=int), {})
+            det, kws = _pair_counts(k, KW.region_pairs, city, "{} (단독)")
+            detp, _ = _pair_counts(kp, KW.region_pairs, city, "{} (단독)") if has_p else (pd.Series(dtype=int), {})
             st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(city)} 세부 지역</div>'
                         + _bars_html(det, detp, "#7A5AF8")
                         + f'<div style="margin:12px 0 4px;font-size:13px;font-weight:700">들어간 검색어</div>'
@@ -2247,7 +2247,7 @@ def render_keywords():
                        "부위별": _words_df(KW.parts_of, "부위"),
                        "부위 세부": _pairs_df(KW.part_pairs, "부위", "적힌 부위", "{}"),
                        "지역별": _words_df(KW.regions_of, "지역"),
-                       "지역 세부": _pairs_df(KW.region_pairs, "시·도", "구·동", "구·동 없이"),
+                       "지역 세부": _pairs_df(KW.region_pairs, "시·도", "구·동", "{} (단독)"),
                        "월별": monthly, "연도별": yearly, "지점별": branches, "상세(연월·지점·검색어)": detail})
     kw_name = f"{CFG.FILE_PREFIX}_검색키워드_{who.replace(' ', '')}_{cur_lab.replace('~', '-')}.xlsx"
     st.download_button("검색키워드 엑셀 내려받기", kw_xlsx, file_name=kw_name, mime=XLSX_MIME, key="dl_kw_bottom")
