@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v57 (부위·지역 세부 보기)"
+APP_VERSION = "2026-12-22 · v58 (지역: 시·도 고르면 구·동 막대)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -2004,6 +2004,56 @@ def render_keywords():
                 c_[w] = c_.get(w, 0) + int(n_)
         return pd.Series(c_, dtype=int).sort_values(ascending=False)
 
+    def _bars_html(cur, prv, color, small=False):
+        """막대 + 건수(기간 A) + 비교 기간 B 건수 + 증감"""
+        mx = max(int(cur.max()), 1)
+        fs, hh = (13, 8) if small else (14, 10)
+        head = (f'<div style="display:grid;grid-template-columns:96px 1fr 44px 44px 64px;gap:10px;font-size:11px;'
+                f'color:{MUTED};padding:0 0 4px"><span></span><span></span><span style="text-align:right">기간 A</span>'
+                f'<span style="text-align:right">{"B" if has_p else ""}</span><span style="text-align:right">{"증감" if has_p else ""}</span></div>')
+        rows = ""
+        for w, v in cur.head(15).items():
+            pv = int(prv.get(w, 0))
+            rows += (f'<div style="display:grid;grid-template-columns:96px 1fr 44px 44px 64px;gap:10px;align-items:center;'
+                     f'padding:4px 0;font-size:{fs}px"><b>{escape(str(w))}</b>'
+                     f'<div style="height:{hh}px;background:#F2F4F7;border-radius:5px"><div style="width:{v / mx * 100:.0f}%;'
+                     f'height:{hh}px;background:{color};border-radius:5px"></div></div>'
+                     f'<b style="text-align:right">{fmt(v)}</b>'
+                     f'<span style="text-align:right;color:{MUTED}">{fmt(pv) if has_p else ""}</span>'
+                     f'<span style="text-align:right">{kw_delta(v, pv) if has_p else ""}</span></div>')
+        return head + rows
+
+    def _pair_counts(df, pair_fn, group, none_label):
+        det, kws = {}, {}
+        for kw_, n_ in df.kw.value_counts().items():
+            for g_, d_ in pair_fn(kw_):
+                if g_ == group:
+                    lab_ = d_ or none_label.format(group)
+                    det[lab_] = det.get(lab_, 0) + int(n_)
+                    kws[kw_] = int(n_)
+        return pd.Series(det, dtype=int).sort_values(ascending=False), kws
+
+    def _region_card():
+        """시·도를 고르면 → 그 안의 구·동 막대 + 들어간 검색어"""
+        cur = _word_counts(k, KW.regions_of)
+        with st.container(border=True):
+            card_head("어느 지역으로 검색했나", "시·도를 고르면 구·동별로 나눠 보여 줘요 · 검색어에 지역이 들어간 것만")
+            if cur.empty:
+                cap("기간 A에 지역이 들어간 검색어가 없어요.")
+                return
+            opts = cur.index.tolist()
+            if ss.get("kw_region_pick") not in opts:
+                ss["kw_region_pick"] = opts[0]
+            city = st.pills("시·도", opts, key="kw_region_pick", selection_mode="single", label_visibility="collapsed",
+                            format_func=lambda c: f"{c} {fmt(int(cur.get(c, 0)))}") or opts[0]
+            det, kws = _pair_counts(k, KW.region_pairs, city, "{} (구·동 없이)")
+            detp, _ = _pair_counts(kp, KW.region_pairs, city, "{} (구·동 없이)") if has_p else (pd.Series(dtype=int), {})
+            st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(city)} 세부 지역</div>'
+                        + _bars_html(det, detp, "#7A5AF8")
+                        + f'<div style="margin:12px 0 4px;font-size:13px;font-weight:700">들어간 검색어</div>'
+                        + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in enumerate(sorted(kws.items(), key=lambda x: -x[1]))),
+                        unsafe_allow_html=True)
+
     def _word_card(title, sub, fn, pair_fn, color, key_, none_label):
         """막대 = 큰 묶음(시·도 / 부위 묶음). 이름 버튼을 누르면 → 세부(구·동 / 실제 부위) + 들어간 검색어"""
         cur = _word_counts(k, fn)
@@ -2013,38 +2063,17 @@ def render_keywords():
             if cur.empty:
                 cap("기간 A에 해당하는 검색어가 없어요.")
                 return
-            mx = cur.max()
-            html = ""
-            for w, v in cur.head(12).items():
-                pv = int(prv.get(w, 0))
-                html += (f'<div style="display:grid;grid-template-columns:88px 1fr 44px 70px;gap:10px;align-items:center;'
-                         f'padding:5px 0;font-size:14px"><b>{escape(w)}</b>'
-                         f'<div style="height:10px;background:#F2F4F7;border-radius:5px"><div style="width:{v / mx * 100:.0f}%;'
-                         f'height:10px;background:{color};border-radius:5px"></div></div>'
-                         f'<b style="text-align:right">{fmt(v)}</b>'
-                         f'<span style="text-align:right">{kw_delta(v, pv) if has_p else ""}</span></div>')
-            st.markdown(html, unsafe_allow_html=True)
+            st.markdown(_bars_html(cur, prv, color), unsafe_allow_html=True)
             opts = cur.index.tolist()
             if ss.get(key_) not in opts:
                 ss[key_] = None
             pick = st.pills("세부", opts, key=key_, selection_mode="single", label_visibility="collapsed")
             if pick:
-                det, kws = {}, {}
-                for kw_, n_ in k.kw.value_counts().items():
-                    for g_, d_ in pair_fn(kw_):
-                        if g_ == pick:
-                            lab_ = d_ or none_label.format(pick)
-                            det[lab_] = det.get(lab_, 0) + int(n_)
-                            kws[kw_] = int(n_)
-                det = sorted(det.items(), key=lambda x: -x[1])
-                dm = max(v for _, v in det)
+                det, kws = _pair_counts(k, pair_fn, pick, none_label)
+                detp, _ = _pair_counts(kp, pair_fn, pick, none_label) if has_p else (pd.Series(dtype=int), {})
                 st.markdown(
-                    f'<div style="margin:6px 0 2px;font-size:13px;font-weight:700">{escape(pick)} 세부</div>'
-                    + "".join(f'<div style="display:grid;grid-template-columns:110px 1fr 40px;gap:10px;align-items:center;'
-                              f'padding:3px 0;font-size:13px"><span>{escape(d_)}</span>'
-                              f'<div style="height:8px;background:#F2F4F7;border-radius:4px"><div style="width:{v_ / dm * 100:.0f}%;'
-                              f'height:8px;background:{color};opacity:.6;border-radius:4px"></div></div>'
-                              f'<b style="text-align:right">{fmt(v_)}</b></div>' for d_, v_ in det)
+                    f'<div style="margin:6px 0 4px;font-size:13px;font-weight:700">{escape(pick)} 세부</div>'
+                    + _bars_html(det, detp, color, small=True)
                     + f'<div style="margin:10px 0 2px;font-size:13px;font-weight:700">들어간 검색어</div>'
                     + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
                                enumerate(sorted(kws.items(), key=lambda x: -x[1]))),
@@ -2052,11 +2081,10 @@ def render_keywords():
 
     w1, w2 = st.columns(2)
     with w1:
-        _word_card("어떤 부위를 검색했나", "검색어에 들어간 부위 · 유형과 상관없이 (팔뚝 람스, 부산 팔뚝 지흡도 포함)",
+        _word_card("어떤 부위를 검색했나", "부위 6개로 묶음 · 이름을 누르면 실제로 적힌 부위 · 유형과 상관없이",
                    KW.parts_of, KW.part_pairs, "#0E9384", "kw_part_pick", "{}")
     with w2:
-        _word_card("어느 지역으로 검색했나", "검색어에 들어간 지역 · 시·도 단위, 구·동은 세부에서 (유성·둔산 → 대전)",
-                   KW.regions_of, KW.region_pairs, "#7A5AF8", "kw_region_pick", "{} (구·동 없이)")
+        _region_card()
 
     with st.container(border=True):
         if ss.get("kw_unit") not in ("월별", "연도별"):
