@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-22 · v62 (부위 순서 · 지역은 간 지점 기준)"
+APP_VERSION = "2026-12-23 · v63 (부위·지역 탭 + 회색 상자)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -100,6 +100,14 @@ button[kind="primary"], button[data-testid="stBaseButton-primary"] {{ background
 [data-testid="stHorizontalBlock"]:has([class*="st-key-eq"]) {{ align-items: stretch !important; }}
 [data-testid="stColumn"]:has(> div [class*="st-key-eq"]) [class*="st-key-eq"],
 [data-testid="stColumn"]:has([class*="st-key-eq"]) > div {{ height: 100%; }}
+/* 카드 안 탭 (부위 이름 · 지점 이름) */
+[class*="st-key-kwtabs_"] div[role="radiogroup"] {{ gap: 2px 14px; border-bottom: 1px solid {LINE}; flex-wrap: wrap; margin-top: 8px; }}
+[class*="st-key-kwtabs_"] label[data-baseweb="radio"] {{ margin: 0; padding: 7px 2px 6px; border-bottom: 2px solid transparent; cursor: pointer; }}
+[class*="st-key-kwtabs_"] label[data-baseweb="radio"] > div:first-child {{ display: none; }}
+[class*="st-key-kwtabs_"] label[data-baseweb="radio"] p {{ font-size: 13px; color: {MUTED}; }}
+[class*="st-key-kwtabs_"] label[data-baseweb="radio"]:has(input:checked) {{ border-bottom-color: {INK}; }}
+[class*="st-key-kwtabs_"] label[data-baseweb="radio"]:has(input:checked) p {{ color: {INK}; font-weight: 700; }}
+[class*="st-key-kwtabs_"] {{ margin-bottom: -1rem; }}
 /* 월별/연도별 버튼을 카드 오른쪽 끝에 붙이기 */
 [class*="st-key-kwunit"] {{ align-items: flex-end !important; width: 100%; }}
 [class*="st-key-kwunit"] [data-testid="stElementContainer"], [class*="st-key-kwunit"] .stElementContainer {{ display: flex; justify-content: flex-end; width: 100%; }}
@@ -2034,8 +2042,36 @@ def render_keywords():
                     kws[kw_] = int(n_)
         return pd.Series(det, dtype=int).sort_values(ascending=False), kws
 
+    def _detail_box(det, detp, kws, left_title, right_title="들어간 검색어"):
+        """회색 상자: 왼쪽 세부 표(A · B · 증감), 오른쪽 검색어 목록"""
+        rows = "".join(
+            f'<tr><td style="padding:6px 0">{escape(str(w))}</td><td style="text-align:right;font-weight:700">{fmt(v)}</td>'
+            f'<td style="text-align:right;color:{MUTED}">{fmt(int(detp.get(w, 0))) if has_p else ""}</td>'
+            f'<td style="text-align:right">{kw_delta(v, int(detp.get(w, 0))) if has_p else ""}</td></tr>'
+            for w, v in det.items())
+        kl = "".join(
+            f'<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #EAECF0;'
+            f'font-size:13px"><span>{escape(str(x))}</span><b>{fmt(n)}</b></div>'
+            for x, n in sorted(kws.items(), key=lambda t: -t[1]))
+        return (f'<div style="background:#F9FAFB;border-radius:0 0 10px 10px;padding:14px 16px 16px;display:flex;gap:22px;'
+                f'margin:0 0 6px">'
+                f'<div style="flex:1;min-width:0"><div style="font-size:12px;color:{MUTED};margin-bottom:4px">{left_title}</div>'
+                f'<table style="width:100%;font-size:13px;border-collapse:collapse;font-variant-numeric:tabular-nums">'
+                f'<tr style="color:{MUTED};font-size:11px"><td></td><td style="text-align:right">A</td>'
+                f'<td style="text-align:right">{"B" if has_p else ""}</td><td style="text-align:right">{"증감" if has_p else ""}</td></tr>'
+                f'{rows}</table></div>'
+                f'<div style="flex:1;min-width:0"><div style="font-size:12px;color:{MUTED};margin-bottom:4px">{right_title}</div>'
+                f'{kl or "–"}</div></div>')
+
+    def _tabs(label, opts, key_):
+        """부위 이름 / 지점 이름 탭 (밑줄 탭 모양)"""
+        if ss.get(key_) not in opts:
+            ss[key_] = opts[0]
+        with st.container(key=f"kwtabs_{key_}"):
+            return st.radio(label, opts, key=key_, horizontal=True, label_visibility="collapsed")
+
     def _region_card():
-        """지점을 고르면 → 그 지점에 실제로 온 신환이 검색어에 적은 지역 (먼 지역도 그대로)"""
+        """지점 탭 → 그 지점에 실제로 온 신환이 검색어에 적은 지역 (먼 지역도 그대로)"""
         def lab_(c_, s_):
             return f"{c_} (단독)" if s_ is None else f"{c_} · {s_}"
 
@@ -2055,52 +2091,35 @@ def render_keywords():
         tot, det, kws = by_branch(k)
         _t, detp, _k = by_branch(kp) if has_p else ({}, {}, {})
         with st.container(border=True, key="eqkwregion"):
-            card_head("어느 지역으로 검색했나", "지점을 고르면 그 지점에 온 신환이 검색어에 적은 지역 · 먼 지역도 그대로")
+            card_head("어느 지역으로 검색했나", "")
             if not tot:
                 cap("기간 A에 지역이 들어간 검색어가 없어요.")
-                st.markdown('<div style="height:14px"></div>', unsafe_allow_html=True)
                 return
             opts = sorted(tot, key=lambda b_: -tot[b_])
-            if ss.get("kw_region_pick") not in opts:
-                ss["kw_region_pick"] = branch if branch in opts else opts[0]
-            br = st.selectbox("지점", opts, key="kw_region_pick", label_visibility="collapsed") or opts[0]
+            if branch in opts and ss.get("kw_region_pick") not in opts:
+                ss["kw_region_pick"] = branch
+            br = _tabs("지점", opts, "kw_region_pick") or opts[0]
             cur = pd.Series(det.get(br, {}), dtype=int).sort_values(ascending=False)
-            prv = pd.Series(detp.get(br, {}), dtype=int)
-            st.markdown(f'<div style="margin:4px 0 6px;font-size:14px;font-weight:700">{escape(br)} 신환이 검색한 지역</div>'
-                        + _bars_html(cur, prv, "#7A5AF8")
-                        + f'<div style="margin:12px 0 4px;font-size:13px;font-weight:700">들어간 검색어</div>'
-                        + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
-                                   enumerate(sorted(kws.get(br, {}).items(), key=lambda x: -x[1])))
-                        + '<div style="height:14px"></div>',
-                        unsafe_allow_html=True)
+            st.markdown(_detail_box(cur, pd.Series(detp.get(br, {}), dtype=int), kws.get(br, {}),
+                                    f"{escape(br)} 신환이 검색한 지역"), unsafe_allow_html=True)
 
     def _word_card(title, sub, fn, pair_fn, color, key_, none_label):
-        """막대 = 큰 묶음(시·도 / 부위 묶음). 이름 버튼을 누르면 → 세부(구·동 / 실제 부위) + 들어간 검색어"""
+        """위: 부위 묶음 막대 / 아래: 부위 탭 + 회색 상자(세부 표 · 검색어 목록)"""
         cur = _word_counts(k, fn)
         prv = _word_counts(kp, fn) if has_p else pd.Series(dtype=int)
         if fn is KW.parts_of:  # 부위는 정해진 순서로 (복부 > 팔 > 허벅지 > 지방이식 > 얼굴 > 종아리)
             cur = cur.reindex([g for g in KW.PART_ORDER if g in cur.index])
         with st.container(border=True, key="eqkwpart"):
-            card_head(title, sub)
+            card_head(title, "")
             if cur.empty:
                 cap("기간 A에 해당하는 검색어가 없어요.")
                 return
             st.markdown(_bars_html(cur, prv, color), unsafe_allow_html=True)
-            opts = cur.index.tolist()
-            if ss.get(key_) not in opts:
-                ss[key_] = opts[0]
-            pick = st.selectbox("세부", opts, key=key_, label_visibility="collapsed")
+            pick = _tabs("부위", cur.index.tolist(), key_)
             if pick:
                 det, kws = _pair_counts(k, pair_fn, pick, none_label)
                 detp, _ = _pair_counts(kp, pair_fn, pick, none_label) if has_p else (pd.Series(dtype=int), {})
-                st.markdown(
-                    f'<div style="margin:6px 0 4px;font-size:13px;font-weight:700">{escape(pick)} 세부</div>'
-                    + _bars_html(det, detp, color, small=True)
-                    + f'<div style="margin:10px 0 2px;font-size:13px;font-weight:700">들어간 검색어</div>'
-                    + " ".join(kw_chip(x, n, j == 0) for j, (x, n) in
-                               enumerate(sorted(kws.items(), key=lambda x: -x[1])))
-                    + '<div style="height:14px"></div>',
-                    unsafe_allow_html=True)
+                st.markdown(_detail_box(det, detp, kws, f"{escape(pick)} 세부 부위"), unsafe_allow_html=True)
 
     w1, w2 = st.columns(2)
     with w1:
