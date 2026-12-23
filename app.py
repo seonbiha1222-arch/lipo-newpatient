@@ -26,7 +26,7 @@ KW_RULES_SIG = _hl.md5((Path(__file__).parent / "keywords.py").read_bytes()).hex
 # parser.py(카페 이름·지역 규칙)를 고치면 2024년부터 전부 다시 읽도록
 PARSER_RULES_SIG = _hl.md5((Path(__file__).parent / "parser.py").read_bytes()).hexdigest()  # 검색키워드 정리 파일 (data 폴더와 따로)
 
-APP_VERSION = "2026-12-23 · v63 (부위·지역 탭 + 회색 상자)"
+APP_VERSION = "2026-12-23 · v64 (회색 상자 시안대로)"
 BLUE, ORANGE, INK, MUTED, LINE = "#2563A8", "#C2561C", "#101828", "#475467", "#E4E7EC"
 FONT = "'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif"
 ALL = "전체 지점"
@@ -100,6 +100,11 @@ button[kind="primary"], button[data-testid="stBaseButton-primary"] {{ background
 [data-testid="stHorizontalBlock"]:has([class*="st-key-eq"]) {{ align-items: stretch !important; }}
 [data-testid="stColumn"]:has(> div [class*="st-key-eq"]) [class*="st-key-eq"],
 [data-testid="stColumn"]:has([class*="st-key-eq"]) > div {{ height: 100%; }}
+/* 회색 상자 안 표: Streamlit 기본 표 칸선·흰 바탕 없애기 */
+.dbox table {{ border: none !important; background: transparent !important; margin: 0 !important; }}
+.dbox tr, .dbox td, .dbox th {{ border: none !important; background: transparent !important; }}
+.dbox td {{ padding: 6px 4px !important; }}
+.dbox td:first-child {{ padding-left: 0 !important; }}
 /* 카드 안 탭 (부위 이름 · 지점 이름) */
 [class*="st-key-kwtabs_"] div[role="radiogroup"] {{ gap: 2px 14px; border-bottom: 1px solid {LINE}; flex-wrap: wrap; margin-top: 8px; }}
 [class*="st-key-kwtabs_"] label[data-baseweb="radio"] {{ margin: 0; padding: 7px 2px 6px; border-bottom: 2px solid transparent; cursor: pointer; }}
@@ -279,8 +284,9 @@ def kpi(label, value, unit="", subs=(), accent=INK):
 
 
 def card_head(title, sub=""):
+    """sub=None이면 설명 줄 없이 제목만"""
     st.markdown(
-        f'<div class="card-h">{title}</div><div class="card-s">{sub or "&nbsp;"}</div>',
+        f'<div class="card-h">{title}</div>' + ("" if sub is None else f'<div class="card-s">{sub or "&nbsp;"}</div>'),
         unsafe_allow_html=True,
     )
 
@@ -2053,7 +2059,7 @@ def render_keywords():
             f'<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px dashed #EAECF0;'
             f'font-size:13px"><span>{escape(str(x))}</span><b>{fmt(n)}</b></div>'
             for x, n in sorted(kws.items(), key=lambda t: -t[1]))
-        return (f'<div style="background:#F9FAFB;border-radius:0 0 10px 10px;padding:14px 16px 16px;display:flex;gap:22px;'
+        return (f'<div class="dbox" style="background:#F9FAFB;border-radius:0 0 10px 10px;padding:14px 16px 16px;display:flex;gap:22px;'
                 f'margin:0 0 6px">'
                 f'<div style="flex:1;min-width:0"><div style="font-size:12px;color:{MUTED};margin-bottom:4px">{left_title}</div>'
                 f'<table style="width:100%;font-size:13px;border-collapse:collapse;font-variant-numeric:tabular-nums">'
@@ -2091,7 +2097,7 @@ def render_keywords():
         tot, det, kws = by_branch(k)
         _t, detp, _k = by_branch(kp) if has_p else ({}, {}, {})
         with st.container(border=True, key="eqkwregion"):
-            card_head("어느 지역으로 검색했나", "")
+            card_head("어느 지역으로 검색했나", None)
             if not tot:
                 cap("기간 A에 지역이 들어간 검색어가 없어요.")
                 return
@@ -2110,7 +2116,7 @@ def render_keywords():
         if fn is KW.parts_of:  # 부위는 정해진 순서로 (복부 > 팔 > 허벅지 > 지방이식 > 얼굴 > 종아리)
             cur = cur.reindex([g for g in KW.PART_ORDER if g in cur.index])
         with st.container(border=True, key="eqkwpart"):
-            card_head(title, "")
+            card_head(title, None)
             if cur.empty:
                 cap("기간 A에 해당하는 검색어가 없어요.")
                 return
